@@ -1,0 +1,54 @@
+/* ✅ 1. TOUJOURS en premier : Google Fonts */
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
+
+/* ✅ 2. Ensuite Tailwind */
+@import "tailwindcss";
+
+/* ✅ 3. Ton CSS */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 222 47% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 38 72% 47%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 222 47% 11%;
+    --radius: 0.5rem;
+    --navy-700: #0f1e35;
+    --gold-500: #c8972a;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  body {
+    background-color: #f9fafb;
+    color: hsl(var(--foreground));
+    font-family: 'DM Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+/* Bouton close du Dialog sur fond sombre */
+[role="dialog"] button[data-radix-collection-item],
+[role="dialog"] > button:last-of-type {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+[role="dialog"] > button:last-of-type:hover {
+  color: white;
+  background: rgba(255, 255, 255, 0.1);
+}
