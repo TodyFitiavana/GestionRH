@@ -1,6 +1,9 @@
 const Agent = require("../models/Agent");
 const Fonction = require("../models/Fonction");
 const Service = require("../models/Service");
+const Grade = require("../models/Grade");
+const Statut = require("../models/Statut");
+const Direction = require("../models/Direction");
 const {
   renewAgentLeaveBalanceIfNeeded,
   refreshAgentSituationFromLeaves,
@@ -44,6 +47,11 @@ exports.getAll = async (req, res) => {
     } = req.query;
 
     const filter = {};
+    if (req.query.archived === "true") {
+      filter.archived = true;
+    } else {
+      filter.archived = { $ne: true };
+    }
     if (id_statut) filter.id_statut = id_statut;
     if (situation) filter.situation = situation;
     if (id_direction) filter.id_direction = id_direction;
@@ -164,8 +172,7 @@ const cleanPayload = (body) => {
     "prenoms",
     "sexe",
     "date_recrutement",
-    "id_statut",
-    "id_fonction",
+    // id_statut and id_fonction are conditionally required (see create/update logic)
   ];
   requiredFields.forEach((field) => {
     if (payload[field] === "") {
@@ -197,11 +204,211 @@ const deriveServiceFromFonction = async (payload) => {
   return payload;
 };
 
+const getReferenceLabel = async (Model, id, labelField) => {
+  if (!id) return null;
+  const doc = await Model.findById(id).select(labelField).lean();
+  return doc ? doc[labelField] : null;
+};
+
+const getReferenceLabels = async (payload) => {
+  const labels = {};
+  if (payload.id_grade) {
+    labels.id_grade = await getReferenceLabel(
+      Grade,
+      payload.id_grade,
+      "nom_grade",
+    );
+  }
+  if (payload.id_statut) {
+    labels.id_statut = await getReferenceLabel(
+      Statut,
+      payload.id_statut,
+      "libelle",
+    );
+  }
+  if (payload.id_service) {
+    labels.id_service = await getReferenceLabel(
+      Service,
+      payload.id_service,
+      "nom_service",
+    );
+  }
+  if (payload.id_direction) {
+    labels.id_direction = await getReferenceLabel(
+      Direction,
+      payload.id_direction,
+      "nom_direction",
+    );
+  }
+  return labels;
+};
+
+const buildHistoryEntry = async (
+  agent,
+  payload,
+  previousAgent,
+  payloadLabels = {},
+) => {
+  const changes = [];
+  const addChange = (type, title, description, details = {}) => {
+    changes.push({
+      type,
+      date: new Date(),
+      title,
+      description,
+      details,
+    });
+  };
+
+  const getLabelValue = (field, value, labelMap) => {
+    if (labelMap && labelMap[field]) return labelMap[field];
+    return value?.toString ? value.toString() : value;
+  };
+
+  if (previousAgent?.id_grade?.toString() !== payload.id_grade?.toString()) {
+    addChange(
+      "grade",
+      `Grade mis à jour${payload.id_grade ? "" : " (supprimé)"}`,
+      payload.id_grade
+        ? `Changement de grade enregistré`
+        : "Le grade a été retiré",
+      {
+        champ: "id_grade",
+        ancien: getLabelValue("id_grade", previousAgent?.id_grade, {
+          id_grade: previousAgent?.id_grade?.nom_grade,
+        }),
+        nouveau: getLabelValue("id_grade", payload.id_grade, payloadLabels),
+      },
+    );
+  }
+
+  if (previousAgent?.id_statut?.toString() !== payload.id_statut?.toString()) {
+    addChange(
+      "statut",
+      "Statut modifié",
+      "Le statut de l’agent a été mis à jour",
+      {
+        champ: "id_statut",
+        ancien: getLabelValue("id_statut", previousAgent?.id_statut, {
+          id_statut: previousAgent?.id_statut?.libelle,
+        }),
+        nouveau: getLabelValue("id_statut", payload.id_statut, payloadLabels),
+      },
+    );
+  }
+
+  if (
+    previousAgent?.id_service?.toString() !== payload.id_service?.toString()
+  ) {
+    addChange(
+      "affectation",
+      "Affectation modifiée",
+      "Le service de l’agent a été mis à jour",
+      {
+        champ: "id_service",
+        ancien: getLabelValue("id_service", previousAgent?.id_service, {
+          id_service: previousAgent?.id_service?.nom_service,
+        }),
+        nouveau: getLabelValue("id_service", payload.id_service, payloadLabels),
+      },
+    );
+  }
+
+  if (
+    previousAgent?.id_direction?.toString() !== payload.id_direction?.toString()
+  ) {
+    addChange(
+      "affectation",
+      "Direction modifiée",
+      "La direction de l’agent a été mise à jour",
+      {
+        champ: "id_direction",
+        ancien: getLabelValue("id_direction", previousAgent?.id_direction, {
+          id_direction: previousAgent?.id_direction?.nom_direction,
+        }),
+        nouveau: getLabelValue(
+          "id_direction",
+          payload.id_direction,
+          payloadLabels,
+        ),
+      },
+    );
+  }
+
+  if (previousAgent?.situation !== payload.situation) {
+    addChange(
+      "statut",
+      "Situation mise à jour",
+      "La situation de l’agent a changé",
+      {
+        ancien: previousAgent?.situation || null,
+        nouveau: payload.situation || null,
+      },
+    );
+  }
+
+  const simpleFields = [
+    ["nom", "Nom modifié"],
+    ["prenoms", "Prénom(s) modifié(s)"],
+    ["cin", "CIN modifié"],
+    ["adresse", "Adresse modifiée"],
+    ["tel", "Téléphone modifié"],
+    ["date_naissance", "Date de naissance modifiée"],
+    ["date_nomination", "Date de nomination modifiée"],
+    ["date_recrutement", "Date de recrutement modifiée"],
+  ];
+
+  simpleFields.forEach(([field, title]) => {
+    const prev = previousAgent?.[field];
+    const next = payload[field];
+    if (prev !== next && (prev !== undefined || next !== undefined)) {
+      addChange(
+        "modification",
+        title,
+        "Une information personnelle a été mise à jour",
+        { champ: field, ancien: prev || null, nouveau: next || null },
+      );
+    }
+  });
+
+  if (changes.length === 0) {
+    return null;
+  }
+
+  const existing = Array.isArray(agent.historique_parcours)
+    ? agent.historique_parcours
+    : [];
+
+  return [...existing, ...changes];
+};
+
 // ── CREATE ────────────────────────────────────────────────────
 exports.create = async (req, res) => {
   try {
     const cleaned = cleanPayload(req.body);
-    const payload = await deriveServiceFromFonction(cleaned);
+    let payload = await deriveServiceFromFonction(cleaned);
+
+    // If grade is STO (stagiaire), make some fields optional
+    if (payload.id_grade) {
+      try {
+        const gradeDoc = await Grade.findById(payload.id_grade).select(
+          "nom_grade",
+        );
+        const isStagiaire =
+          gradeDoc && String(gradeDoc.nom_grade).toUpperCase() === "STO";
+        if (isStagiaire) {
+          // allow these fields to be null/absent
+          payload.id_statut = payload.id_statut || null;
+          payload.id_echelon = payload.id_echelon || null;
+          payload.id_fonction = payload.id_fonction || null;
+          payload.id_corps = payload.id_corps || null;
+          payload.id_categorie = payload.id_categorie || null;
+        }
+      } catch (e) {
+        // ignore grade lookup errors and proceed with normal flow
+      }
+    }
+
     const agent = await Agent.create(payload);
     const populated = await Agent.findById(agent._id).populate(POPULATE);
     if (populated) {
@@ -219,15 +426,87 @@ exports.create = async (req, res) => {
   }
 };
 
+exports.removeHistoryEntry = async (req, res) => {
+  try {
+    const agent = await Agent.findById(req.params.id);
+    if (!agent) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Agent introuvable" });
+    }
+
+    const historyId = req.params.historyId;
+    const initialLength = (agent.historique_parcours || []).length;
+    agent.historique_parcours = (agent.historique_parcours || []).filter(
+      (entry) => String(entry._id || entry.id) !== String(historyId),
+    );
+
+    if (agent.historique_parcours.length === initialLength) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Entrée d’historique introuvable" });
+    }
+
+    await agent.save();
+    const updatedAgent = await Agent.findById(agent._id).populate(POPULATE);
+    res.json({ success: true, data: updatedAgent });
+  } catch (err) {
+    console.error("❌ REMOVE HISTORY ENTRY ERROR:", err.message);
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
 // ── UPDATE ────────────────────────────────────────────────────
 exports.update = async (req, res) => {
   try {
     const cleaned = cleanPayload(req.body);
     const payload = await deriveServiceFromFonction(cleaned);
-    const agent = await Agent.findByIdAndUpdate(req.params.id, payload, {
+    const previousAgent = await Agent.findById(req.params.id).populate(
+      POPULATE,
+    );
+
+    if (!previousAgent) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Agent introuvable" });
+    }
+
+    // If grade becomes STO, ensure certain fields can be null
+    if (payload.id_grade) {
+      try {
+        const gradeDoc = await Grade.findById(payload.id_grade).select(
+          "nom_grade",
+        );
+        const isStagiaire =
+          gradeDoc && String(gradeDoc.nom_grade).toUpperCase() === "STO";
+        if (isStagiaire) {
+          payload.id_statut = payload.id_statut || null;
+          payload.id_echelon = payload.id_echelon || null;
+          payload.id_fonction = payload.id_fonction || null;
+          payload.id_corps = payload.id_corps || null;
+          payload.id_categorie = payload.id_categorie || null;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    const payloadLabels = await getReferenceLabels(payload);
+    const historyEntries = await buildHistoryEntry(
+      previousAgent,
+      payload,
+      previousAgent,
+      payloadLabels,
+    );
+    const updatePayload = historyEntries
+      ? { ...payload, historique_parcours: historyEntries }
+      : payload;
+
+    const agent = await Agent.findByIdAndUpdate(req.params.id, updatePayload, {
       new: true,
       runValidators: true,
     }).populate(POPULATE);
+
     if (!agent)
       return res
         .status(404)
@@ -250,12 +529,76 @@ exports.update = async (req, res) => {
 // ── DELETE ────────────────────────────────────────────────────
 exports.remove = async (req, res) => {
   try {
+    const agent = await Agent.findByIdAndUpdate(
+      req.params.id,
+      { archived: true, archivedAt: new Date() },
+      { new: true },
+    );
+    if (!agent)
+      return res
+        .status(404)
+        .json({ success: false, message: "Agent introuvable" });
+
+    try {
+      const Notification = require("../models/Notification");
+      await Notification.create({
+        type: "agent_archived",
+        message: `L'agent ${agent.nom} ${agent.prenoms} (${agent.matricule}) a été archivé.`,
+        agent: agent._id,
+      });
+    } catch (e) {
+      console.error(
+        "Erreur création notification archivage agent:",
+        e?.message || e,
+      );
+    }
+
+    res.json({ success: true, message: "Agent archivé" });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.restore = async (req, res) => {
+  try {
+    const agent = await Agent.findByIdAndUpdate(
+      req.params.id,
+      { archived: false, archivedAt: null },
+      { new: true },
+    ).populate(POPULATE);
+    if (!agent)
+      return res
+        .status(404)
+        .json({ success: false, message: "Agent introuvable" });
+
+    try {
+      const Notification = require("../models/Notification");
+      await Notification.create({
+        type: "agent_restored",
+        message: `L'agent ${agent.nom} ${agent.prenoms} (${agent.matricule}) a été restauré.`,
+        agent: agent._id,
+      });
+    } catch (e) {
+      console.error(
+        "Erreur création notification restauration agent:",
+        e?.message || e,
+      );
+    }
+
+    res.json({ success: true, data: agent });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+exports.permanentRemove = async (req, res) => {
+  try {
     const agent = await Agent.findByIdAndDelete(req.params.id);
     if (!agent)
       return res
         .status(404)
         .json({ success: false, message: "Agent introuvable" });
-    res.json({ success: true, message: "Agent supprimé" });
+    res.json({ success: true, message: "Agent supprimé définitivement" });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -266,6 +609,7 @@ exports.getRetirementPlanning = async (req, res) => {
     const selectedYear = Number(req.query.year || new Date().getFullYear());
     const agents = await Agent.find({
       date_naissance: { $exists: true, $ne: null },
+      archived: { $ne: true },
     })
       .populate(POPULATE)
       .sort({ nom: 1 });
@@ -345,11 +689,11 @@ exports.getStats = async (req, res) => {
       parDirection,
       parAffectation,
     ] = await Promise.all([
-      Agent.countDocuments(),
-      Agent.countDocuments({ situation: "actif" }),
-      Agent.countDocuments({ situation: "conge" }),
-      Agent.countDocuments({ situation: "mission" }),
-      Agent.countDocuments({ situation: "absent" }),
+      Agent.countDocuments({ archived: { $ne: true } }),
+      Agent.countDocuments({ archived: { $ne: true }, situation: "actif" }),
+      Agent.countDocuments({ archived: { $ne: true }, situation: "conge" }),
+      Agent.countDocuments({ archived: { $ne: true }, situation: "mission" }),
+      Agent.countDocuments({ archived: { $ne: true }, situation: "absent" }),
       Agent.aggregate([{ $group: { _id: "$sexe", total: { $sum: 1 } } }]),
       Agent.aggregate([
         { $group: { _id: "$id_statut", total: { $sum: 1 } } },

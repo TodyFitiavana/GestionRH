@@ -49,7 +49,6 @@ const agentSchema = new mongoose.Schema(
     id_statut: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Statut",
-      required: [true, "Le statut est obligatoire"],
     },
     id_grade: {
       type: mongoose.Schema.Types.ObjectId,
@@ -70,7 +69,6 @@ const agentSchema = new mongoose.Schema(
     id_fonction: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Fonction",
-      required: [true, "La fonction est obligatoire"],
     },
     id_service: {
       type: mongoose.Schema.Types.ObjectId,
@@ -108,6 +106,25 @@ const agentSchema = new mongoose.Schema(
     dernier_renouvellement_conge: {
       type: Number,
       default: () => new Date().getFullYear(),
+    },
+    archived: {
+      type: Boolean,
+      default: false,
+    },
+    archivedAt: {
+      type: Date,
+    },
+    historique_parcours: {
+      type: [
+        {
+          type: { type: String, default: "modification" },
+          date: { type: Date, default: Date.now },
+          title: { type: String, default: "Mise à jour" },
+          description: { type: String, default: "Modification enregistrée" },
+          details: { type: Object, default: {} },
+        },
+      ],
+      default: [],
     },
   },
   { timestamps: true },

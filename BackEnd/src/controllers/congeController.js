@@ -44,16 +44,16 @@ exports.getAll = async (req, res) => {
     if (type_conge) filter.type_conge = type_conge;
 
     const docs = await Conge.find(filter)
-      .populate("id_agent")
+      .populate({ path: "id_agent", match: { archived: { $ne: true } } })
       .sort({ date_deb: -1 });
 
-    for (let doc of docs) {
-      if (doc.id_agent) {
-        await renewAgentLeaveBalanceIfNeeded(doc.id_agent);
-      }
+    const filteredDocs = docs.filter((doc) => doc.id_agent);
+
+    for (let doc of filteredDocs) {
+      await renewAgentLeaveBalanceIfNeeded(doc.id_agent);
     }
 
-    res.json({ success: true, count: docs.length, data: docs });
+    res.json({ success: true, count: filteredDocs.length, data: filteredDocs });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

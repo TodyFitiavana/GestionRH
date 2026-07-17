@@ -1,5 +1,7 @@
 const Conge = require("../models/Conge");
 const Notification = require("../models/Notification");
+const Mission = require("../models/Mission");
+const Absence = require("../models/Absence");
 
 const ANNUAL_LEAVE_INCREMENT = 30;
 
@@ -104,21 +106,61 @@ const createCareerNotificationIfNeeded = async (agent) => {
   }
 };
 
+const getAbsenceEndDate = (absence) => {
+  const start = new Date(absence.date_deb || absence.date);
+  const days = Number(absence.nombre_jours || 1);
+  const end = new Date(start);
+  end.setDate(end.getDate() + days - 1);
+  return end;
+};
+
+const hasActiveAbsence = async (agent) => {
+  const now = new Date();
+  const absences = await Absence.find({
+    id_agent: agent._id,
+    date_deb: { $lte: now },
+  }).lean();
+  return absences.some((absence) => {
+    const start = new Date(absence.date_deb || absence.date);
+    const end = getAbsenceEndDate(absence);
+    return start <= now && now <= end;
+  });
+};
+
 const refreshAgentSituationFromLeaves = async (agent) => {
   if (!agent) return agent;
-  const now = new Date();
-  const activeLeaveExists = await Conge.exists({
-    id_agent: agent._id,
-    statut: "en_cours",
-    date_deb: { $lte: now },
-    date_fin: { $gte: now },
-  });
 
-  if (activeLeaveExists && agent.situation !== "conge") {
-    agent.situation = "conge";
-    await agent.save();
-  } else if (!activeLeaveExists && agent.situation === "conge") {
-    agent.situation = "actif";
+  const now = new Date();
+  const [activeLeaveExists, activeMissionExists, activeAbsenceExists] =
+    await Promise.all([
+      Conge.exists({
+        id_agent: agent._id,
+        statut: "en_cours",
+        date_deb: { $lte: now },
+        date_fin: { $gte: now },
+      }),
+      Mission.exists({
+        agents: agent._id,
+        date_deb: { $lte: now },
+        date_fin: { $gte: now },
+      }),
+      hasActiveAbsence(agent),
+    ]);
+
+  let nextSituation = agent.situation;
+
+  if (activeLeaveExists) {
+    nextSituation = "conge";
+  } else if (activeMissionExists) {
+    nextSituation = "mission";
+  } else if (activeAbsenceExists) {
+    nextSituation = "absent";
+  } else if (["conge", "mission", "absent"].includes(agent.situation)) {
+    nextSituation = "actif";
+  }
+
+  if (agent.situation !== nextSituation) {
+    agent.situation = nextSituation;
     await agent.save();
   }
 

@@ -1,6 +1,7 @@
 const Mission = require("../models/Mission");
 const Notification = require("../models/Notification");
 const Agent = require("../models/Agent");
+const { refreshAgentSituationFromLeaves } = require("../utils/congeHelper");
 
 exports.getAll = async (req, res) => {
   try {
@@ -10,9 +11,17 @@ exports.getAll = async (req, res) => {
     if (type) filter.type = type;
 
     const docs = await Mission.find(filter)
-      .populate("agents", "nom prenoms matricule")
+      .populate({
+        path: "agents",
+        select: "nom prenoms matricule archived",
+        match: { archived: { $ne: true } },
+      })
       .sort({ date_deb: -1 });
-    res.json({ success: true, count: docs.length, data: docs });
+
+    const filteredDocs = docs.filter(
+      (doc) => doc.agents && doc.agents.length > 0,
+    );
+    res.json({ success: true, count: filteredDocs.length, data: filteredDocs });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -21,13 +30,14 @@ exports.getAll = async (req, res) => {
 exports.create = async (req, res) => {
   try {
     const doc = await Mission.create(req.body);
-    // Mettre les agents en situation mission
+
     if (req.body.agents?.length) {
-      await Agent.updateMany(
-        { _id: { $in: req.body.agents } },
-        { situation: "mission" },
-      );
+      const agents = await Agent.find({ _id: { $in: req.body.agents } });
+      for (const agent of agents) {
+        await refreshAgentSituationFromLeaves(agent);
+      }
     }
+
     const populated = await Mission.findById(doc._id).populate(
       "agents",
       "nom prenoms matricule",
@@ -46,6 +56,13 @@ exports.update = async (req, res) => {
     }).populate("agents", "nom prenoms matricule");
     if (!doc)
       return res.status(404).json({ success: false, message: "Introuvable" });
+
+    if (doc.agents && doc.agents.length > 0) {
+      const agents = await Agent.find({ _id: { $in: doc.agents } });
+      for (const agent of agents) {
+        await refreshAgentSituationFromLeaves(agent);
+      }
+    }
 
     // Si mission terminée, remettre les agents actifs
     if (req.body.statut === "termine") {
@@ -86,6 +103,14 @@ exports.remove = async (req, res) => {
     const doc = await Mission.findByIdAndDelete(req.params.id);
     if (!doc)
       return res.status(404).json({ success: false, message: "Introuvable" });
+
+    if (doc.agents && doc.agents.length > 0) {
+      const agents = await Agent.find({ _id: { $in: doc.agents } });
+      for (const agent of agents) {
+        await refreshAgentSituationFromLeaves(agent);
+      }
+    }
+
     res.json({ success: true, message: "Mission supprimée" });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

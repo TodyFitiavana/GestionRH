@@ -57,13 +57,30 @@ exports.getDashboardStats = async (req, res) => {
       recentAbsences,
       recentMissions,
     ] = await Promise.all([
-      Agent.countDocuments(),
-      Agent.countDocuments({ situation: "actif" }),
-      Agent.countDocuments({ situation: "conge" }),
-      Agent.countDocuments({ situation: "mission" }),
-      Absence.countDocuments({ cause: "Non justifiée" }),
-      Agent.aggregate([{ $group: { _id: "$sexe", total: { $sum: 1 } } }]),
+      Agent.countDocuments({ archived: { $ne: true } }),
+      Agent.countDocuments({ archived: { $ne: true }, situation: "actif" }),
+      Agent.countDocuments({ situation: "conge", archived: { $ne: true } }),
+      Agent.countDocuments({ situation: "mission", archived: { $ne: true } }),
+      Absence.aggregate([
+        { $match: { cause: "Non justifiée" } },
+        {
+          $lookup: {
+            from: "agents",
+            localField: "id_agent",
+            foreignField: "_id",
+            as: "agent",
+          },
+        },
+        { $unwind: "$agent" },
+        { $match: { "agent.archived": { $ne: true } } },
+        { $count: "total" },
+      ]),
       Agent.aggregate([
+        { $match: { archived: { $ne: true } } },
+        { $group: { _id: "$sexe", total: { $sum: 1 } } },
+      ]),
+      Agent.aggregate([
+        { $match: { archived: { $ne: true } } },
         { $group: { _id: "$id_statut", total: { $sum: 1 } } },
         {
           $lookup: {
@@ -83,6 +100,7 @@ exports.getDashboardStats = async (req, res) => {
         },
       ]),
       Agent.aggregate([
+        { $match: { archived: { $ne: true } } },
         { $group: { _id: "$id_direction", total: { $sum: 1 } } },
         {
           $lookup: {
@@ -103,18 +121,31 @@ exports.getDashboardStats = async (req, res) => {
       ]),
       // aggregation by affectation (regional / centrale)
       Agent.aggregate([
+        { $match: { archived: { $ne: true } } },
         { $group: { _id: "$affectation", total: { $sum: 1 } } },
       ]),
       Conge.find()
-        .populate("id_agent", "nom prenoms")
+        .populate({
+          path: "id_agent",
+          select: "nom prenoms",
+          match: { archived: { $ne: true } },
+        })
         .sort({ createdAt: -1 })
         .limit(5),
       Absence.find()
-        .populate("id_agent", "nom prenoms")
+        .populate({
+          path: "id_agent",
+          select: "nom prenoms",
+          match: { archived: { $ne: true } },
+        })
         .sort({ createdAt: -1 })
         .limit(5),
       Mission.find()
-        .populate("agents", "nom prenoms")
+        .populate({
+          path: "agents",
+          select: "nom prenoms",
+          match: { archived: { $ne: true } },
+        })
         .sort({ createdAt: -1 })
         .limit(5),
     ]);

@@ -6,10 +6,16 @@ exports.getAll = async (req, res) => {
     const { id_agent } = req.query;
     const filter = id_agent ? { id_agent } : {};
     const docs = await Avancement.find(filter)
-      .populate("id_agent", "nom prenoms matricule")
+      .populate({
+        path: "id_agent",
+        select: "nom prenoms matricule archived",
+        match: { archived: { $ne: true } },
+      })
       .populate("id_grade", "nom_grade")
       .sort({ date_avancement: -1 });
-    res.json({ success: true, count: docs.length, data: docs });
+
+    const filteredDocs = docs.filter((doc) => doc.id_agent);
+    res.json({ success: true, count: filteredDocs.length, data: filteredDocs });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

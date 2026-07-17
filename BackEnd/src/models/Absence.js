@@ -17,9 +17,10 @@ const absenceSchema = new mongoose.Schema(
       default: 1,
       min: 1,
     },
-    date: {
+    date_deb: {
       type: Date,
-      required: [true, "La date est obligatoire"],
+      required: [true, "La date de début est obligatoire"],
+      alias: "date",
     },
     justificatif: {
       type: String,
