@@ -111,7 +111,7 @@ export default function Login() {
   ];
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-white bg-cover bg-center">
+    <div className="min-h-screen flex items-center justify-center p-6 bg-[#080c11f1] bg-cover bg-center">
       <div className="w-full max-w-md rounded-2xl border-2 border-slate-700 bg-[#080c11f1]  p-8 shadow-xl">
         <h1
           className="text-3xl font-bold text-center"
@@ -220,10 +220,10 @@ export default function Login() {
           {/* Submit */}
           <Button
             type="submit"
-            className="w-full h-11 font-semibold text-sm
+            className="w-full h-11 font-semibold text-sm bg-slate-700
                          shadow-sm hover:opacity-90 transition-opacity text-white"
             disabled={loading}
-            style={{ backgroundColor: "#080c11f1" }}
+            
           >
             {loading ? (
               <div className="flex items-center gap-2 color-white">

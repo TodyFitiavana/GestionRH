@@ -1729,6 +1729,8 @@ export default function Agents() {
   const [search, setSearch] = useState("");
   const [statutFilter, setStatutFilter] = useState("");
   const [directionFilter, setDirectionFilter] = useState("");
+  const [gradeFilter, setGradeFilter] = useState("");
+  const [fonctionFilter, setFonctionFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -1797,7 +1799,13 @@ export default function Agents() {
     const matchesDirection =
       !directionFilter || agentDirectionLabel === directionFilter;
 
-    return matchesSearch && matchesStatut && matchesDirection;
+    const agentGradeLabel = a.id_grade?.nom_grade || "";
+    const matchesGrade = !gradeFilter || agentGradeLabel === gradeFilter;
+
+    const agentFonctionLabel = a.id_fonction?.nom_fonction || "";
+    const matchesFonction = !fonctionFilter || agentFonctionLabel === fonctionFilter;
+
+    return matchesSearch && matchesStatut && matchesDirection && matchesGrade && matchesFonction;
   });
 
   const availableEchelons = echelons.filter(
@@ -1959,14 +1967,14 @@ export default function Agents() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="flex gap-3">
               <div className="space-y-1">
                 <Label className="text-xs text-gray-500">Statut</Label>
                 <Select
                   value={statutFilter}
                   onValueChange={(value) => setStatutFilter(value)}
                 >
-                  <SelectTrigger className="h-10">
+                  <SelectTrigger className="h-10 w-36">
                     <SelectValue placeholder="Tous les statuts" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -1989,7 +1997,7 @@ export default function Agents() {
                   value={directionFilter}
                   onValueChange={(value) => setDirectionFilter(value)}
                 >
-                  <SelectTrigger className="h-10">
+                  <SelectTrigger className="h-10 w-45">
                     <SelectValue placeholder="Toutes les directions" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -2002,6 +2010,52 @@ export default function Agents() {
                         }
                       >
                         {direction.nom_direction || direction.libelle || "—"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-gray-500">Grade</Label>
+                <Select
+                  value={gradeFilter}
+                  onValueChange={(value) => setGradeFilter(value)}
+                >
+                  <SelectTrigger className="h-10 w-36">
+                    <SelectValue placeholder="Tous les grades" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-full">
+                    <SelectItem value="">Tous les grades</SelectItem>
+                    {grades.map((grade) => (
+                      <SelectItem
+                        key={grade._id || grade.id}
+                        value={grade.nom_grade || ""}
+                      >
+                        {grade.nom_grade}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-gray-500">Fonction</Label>
+                <Select
+                  value={fonctionFilter}
+                  onValueChange={(value) => setFonctionFilter(value)}
+                >
+                  <SelectTrigger className="h-10 w-43">
+                    <SelectValue placeholder="Toutes les fonctions" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-full">
+                    <SelectItem value="">Toutes les fonctions</SelectItem>
+                    {fonctions.map((fonction) => (
+                      <SelectItem
+                        key={fonction._id || fonction.id}
+                        value={fonction.nom_fonction || ""}
+                      >
+                        {fonction.nom_fonction}
                       </SelectItem>
                     ))}
                   </SelectContent>

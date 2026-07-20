@@ -73,13 +73,23 @@ export default function Topbar() {
 
   useEffect(() => {
     let mounted = true;
-    async function load() {
+
+    const loadNotifications = async () => {
       const list = await notificationService.getAll();
-      if (mounted) setNotifications(list);
-    }
-    load();
+      if (mounted) {
+        setNotifications(list);
+      }
+    };
+
+    loadNotifications();
+
+    const interval = setInterval(() => {
+      loadNotifications();
+    }, 5000); 
+
     return () => {
       mounted = false;
+      clearInterval(interval);
     };
   }, []);
 
