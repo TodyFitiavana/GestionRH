@@ -42,6 +42,8 @@ exports.getAll = async (req, res) => {
       id_statut,
       id_direction,
       situation,
+      id_grade,
+      id_fonction,
       page = 1,
       limit = 10,
     } = req.query;
@@ -55,6 +57,8 @@ exports.getAll = async (req, res) => {
     if (id_statut) filter.id_statut = id_statut;
     if (situation) filter.situation = situation;
     if (id_direction) filter.id_direction = id_direction;
+    if (id_grade) filter.id_grade = id_grade;
+    if (id_fonction) filter.id_fonction = id_fonction;
 
     if (search) {
       filter.$or = [
