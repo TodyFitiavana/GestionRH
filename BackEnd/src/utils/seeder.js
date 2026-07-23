@@ -60,11 +60,12 @@ const seed = async () => {
 
     // GRADES
     await Grade.insertMany([
-      { nom_grade: "Grade I", ordre: 1 },
-      { nom_grade: "Grade II", ordre: 2 },
-      { nom_grade: "Grade III", ordre: 3 },
-      { nom_grade: "Hors Classe", ordre: 4 },
-      { nom_grade: "STO", ordre: 5 },
+      { nom_grade: "STO", ordre: 1 },
+      { nom_grade: "Classe I", ordre: 2 },
+      { nom_grade: "Classe II", ordre: 3 },
+      { nom_grade: "Classe III", ordre: 4 },
+      { nom_grade: "Hors Classe", ordre: 5 },
+      
     ]);
 
     console.log("🎖️ Grades créés");

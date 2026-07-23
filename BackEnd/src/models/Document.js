@@ -24,13 +24,18 @@ const documentSchema = new mongoose.Schema(
       type: String,
       required: [true, "Le chemin du fichier est obligatoire"],
     },
+    commentaire: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     id_agent: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Agent",
       required: [true, "L'agent est obligatoire"],
     },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 module.exports = mongoose.model("Document", documentSchema);

@@ -163,7 +163,7 @@ const cleanPayload = (body) => {
     }
   });
   // Optional date fields - set empty strings to null
-  const optionalDates = ["date_naissance", "date_nomination"];
+  const optionalDates = ["date_naissance", "date_nomination", "date_echelon"];
   optionalDates.forEach((field) => {
     if (payload[field] === "") {
       payload[field] = null;
@@ -359,6 +359,7 @@ const buildHistoryEntry = async (
     ["tel", "Téléphone modifié"],
     ["date_naissance", "Date de naissance modifiée"],
     ["date_nomination", "Date de nomination modifiée"],
+    ["date_echelon", "Date d'échelon modifiée"],
     ["date_recrutement", "Date de recrutement modifiée"],
   ];
 
@@ -506,10 +507,23 @@ exports.update = async (req, res) => {
       ? { ...payload, historique_parcours: historyEntries }
       : payload;
 
-    const agent = await Agent.findByIdAndUpdate(req.params.id, updatePayload, {
-      new: true,
-      runValidators: true,
-    }).populate(POPULATE);
+    let agent;
+    // If updating nested yearly balances, assign and save the document to ensure arrays/subdocs persist correctly
+    if (
+      Object.prototype.hasOwnProperty.call(
+        updatePayload,
+        "solde_conge_par_annee",
+      )
+    ) {
+      Object.assign(previousAgent, updatePayload);
+      await previousAgent.save();
+      agent = await Agent.findById(previousAgent._id).populate(POPULATE);
+    } else {
+      agent = await Agent.findByIdAndUpdate(req.params.id, updatePayload, {
+        new: true,
+        runValidators: true,
+      }).populate(POPULATE);
+    }
 
     if (!agent)
       return res

@@ -46,6 +46,9 @@ const agentSchema = new mongoose.Schema(
     date_nomination: {
       type: Date,
     },
+    date_echelon: {
+      type: Date,
+    },
     id_statut: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Statut",
@@ -102,6 +105,16 @@ const agentSchema = new mongoose.Schema(
     conge_pris: {
       type: Number,
       default: 0,
+    },
+    solde_conge_par_annee: {
+      type: [
+        {
+          annee: { type: Number, required: true },
+          solde: { type: Number, default: 0 },
+          pris: { type: Number, default: 0 },
+        },
+      ],
+      default: [],
     },
     dernier_renouvellement_conge: {
       type: Number,

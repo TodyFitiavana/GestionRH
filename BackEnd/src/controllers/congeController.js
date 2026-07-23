@@ -4,6 +4,8 @@ const Notification = require("../models/Notification");
 const {
   renewAgentLeaveBalanceIfNeeded,
   refreshAgentSituationFromLeaves,
+  getAnnualLeaveBalance,
+  updateAnnualLeaveUsage,
 } = require("../utils/congeHelper");
 
 const getDurationInDays = (deb, fin) => {
@@ -22,6 +24,30 @@ const getTotalTakenExcluding = async (agentId, excludeId = null) => {
   for (const c of conges) {
     if (excludeId && String(c._id) === String(excludeId)) continue;
     total += getDurationInDays(c.date_deb, c.date_fin);
+  }
+  return total;
+};
+
+const getTotalTakenInYearExcluding = async (
+  agentId,
+  year,
+  excludeId = null,
+) => {
+  const conges = await Conge.find({
+    id_agent: agentId,
+    statut: { $ne: "refuse" },
+  });
+  let total = 0;
+  for (const c of conges) {
+    if (excludeId && String(c._id) === String(excludeId)) continue;
+    const congeYear = c.annee_conge
+      ? Number(c.annee_conge)
+      : c.date_deb
+        ? new Date(c.date_deb).getFullYear()
+        : null;
+    if (congeYear && Number(congeYear) === Number(year)) {
+      total += getDurationInDays(c.date_deb, c.date_fin);
+    }
   }
   return total;
 };
@@ -61,7 +87,8 @@ exports.getAll = async (req, res) => {
 
 exports.create = async (req, res) => {
   try {
-    const { id_agent, type_conge, date_deb, date_fin, statut } = req.body;
+    const { id_agent, type_conge, date_deb, date_fin, statut, annee_conge } =
+      req.body;
 
     const agent = await Agent.findById(id_agent);
     if (!agent) {
@@ -73,36 +100,49 @@ exports.create = async (req, res) => {
     await renewAgentLeaveBalanceIfNeeded(agent);
 
     const duration = getDurationInDays(date_deb, date_fin);
+    const yearFromDate = date_deb ? new Date(date_deb).getFullYear() : null;
+    const requestedYear = annee_conge ? Number(annee_conge) : yearFromDate;
 
     const initialStatut = statut || "en_attente";
     const willBeActive = isLeaveActive(initialStatut);
 
-    // Vérifier le plafond global de congés (30 jours)
+    // Vérifier le plafond annuel de congés (30 jours) pour l'année demandée
     if (willBeActive) {
-      const totalTaken = await getTotalTakenExcluding(id_agent, null);
-      if (totalTaken + duration > MAX_TOTAL_CONGES) {
+      const totalTakenForYear = await getTotalTakenInYearExcluding(
+        id_agent,
+        requestedYear,
+        null,
+      );
+      if (totalTakenForYear + duration > MAX_TOTAL_CONGES) {
         return res.status(400).json({
           success: false,
-          message: `La demande dépasse le plafond total de ${MAX_TOTAL_CONGES} jours (déjà pris: ${totalTaken} jours, durée demandée: ${duration} jours).`,
+          message: `La demande dépasse le plafond annuel de ${MAX_TOTAL_CONGES} jours pour ${requestedYear} (déjà pris: ${totalTakenForYear} jours, durée demandée: ${duration} jours).`,
         });
       }
     }
 
-    if (isAnnualLeave(type_conge) && duration > agent.solde_conge) {
+    if (!requestedYear || Number.isNaN(requestedYear)) {
       return res.status(400).json({
         success: false,
-        message: `Le solde restant de l'agent est insuffisant (Disponible: ${agent.solde_conge} jours, durée demandée: ${duration} jours).`,
+        message: "L'année du congé est requise.",
       });
     }
+    const availableByYear = getAnnualLeaveBalance(agent, requestedYear);
+    if (duration > availableByYear) {
+      return res.status(400).json({
+        success: false,
+        message: `Le solde restant de l'agent pour ${requestedYear} est insuffisant (Disponible: ${availableByYear} jours, durée demandée: ${duration} jours).`,
+      });
+    }
+    req.body.annee_conge = requestedYear;
 
     req.body.solde_avant = agent.solde_conge;
 
     const doc = await Conge.create(req.body);
 
     // Mettre à jour la situation de l'agent si le congé est réellement actif aujourd'hui
-    if (willBeActive && isAnnualLeave(type_conge)) {
-      agent.solde_conge -= duration;
-      agent.conge_pris = (agent.conge_pris || 0) + duration;
+    if (willBeActive) {
+      updateAnnualLeaveUsage(agent, req.body.annee_conge, duration);
       await agent.save();
     }
     await refreshAgentSituationFromLeaves(agent);
@@ -136,6 +176,12 @@ exports.update = async (req, res) => {
     const newType = req.body.type_conge || oldType;
     const newDateDeb = req.body.date_deb || conge.date_deb;
     const newDateFin = req.body.date_fin || conge.date_fin;
+    const newYearFromDate = newDateDeb
+      ? new Date(newDateDeb).getFullYear()
+      : null;
+    const requestedYear = req.body.annee_conge
+      ? Number(req.body.annee_conge)
+      : newYearFromDate;
 
     const oldDuration = getDurationInDays(conge.date_deb, conge.date_fin);
     const newDuration = getDurationInDays(newDateDeb, newDateFin);
@@ -143,62 +189,77 @@ exports.update = async (req, res) => {
     const wasActive = isLeaveActive(oldStatut);
     const isNowActive = isLeaveActive(newStatut);
 
-    // Vérifier le plafond global de congés (30 jours) pour la modification
-    const totalExcl = await getTotalTakenExcluding(agent._id, conge._id);
-    const newTotal = isNowActive ? totalExcl + newDuration : totalExcl;
-    if (newTotal > MAX_TOTAL_CONGES) {
+    // Vérifier le plafond annuel de congés (30 jours) pour l'année demandée
+    const totalExclYear = await getTotalTakenInYearExcluding(
+      agent._id,
+      requestedYear,
+      conge._id,
+    );
+    const newTotalYear = isNowActive
+      ? totalExclYear + newDuration
+      : totalExclYear;
+    if (newTotalYear > MAX_TOTAL_CONGES) {
       return res.status(400).json({
         success: false,
-        message: `La modification entraîne un dépassement du plafond total de ${MAX_TOTAL_CONGES} jours (total après modification: ${newTotal} jours).`,
+        message: `La modification entraîne un dépassement du plafond annuel de ${MAX_TOTAL_CONGES} jours pour ${requestedYear} (total après modification: ${newTotalYear} jours).`,
       });
     }
 
     if (!wasActive && isNowActive) {
       // Refusé -> Actif (ex: d'un refusé à en_attente ou en_cours)
-      if (newType === "Annuel") {
-        if (newDuration > agent.solde_conge) {
-          return res.status(400).json({
-            success: false,
-            message: `Le solde restant de l'agent est insuffisant (Disponible: ${agent.solde_conge} jours, durée demandée: ${newDuration} jours).`,
-          });
-        }
-        agent.solde_conge -= newDuration;
-        agent.conge_pris = (agent.conge_pris || 0) + newDuration;
-        await agent.save();
+      if (!requestedYear || Number.isNaN(requestedYear)) {
+        return res.status(400).json({
+          success: false,
+          message: "L'année du congé est requise.",
+        });
       }
+      const year = requestedYear;
+      const availableByYear = getAnnualLeaveBalance(agent, year);
+      if (newDuration > availableByYear) {
+        return res.status(400).json({
+          success: false,
+          message: `Le solde restant de l'agent pour ${year} est insuffisant (Disponible: ${availableByYear} jours, durée demandée: ${newDuration} jours).`,
+        });
+      }
+      updateAnnualLeaveUsage(agent, year, newDuration);
+      await agent.save();
     } else if (wasActive && !isNowActive) {
       // Actif -> Refusé
-      if (oldType === "Annuel") {
-        agent.solde_conge += oldDuration;
-        agent.conge_pris = Math.max(0, (agent.conge_pris || 0) - oldDuration);
-        await agent.save();
-      }
+      const year = conge.annee_conge || new Date(conge.date_deb).getFullYear();
+      updateAnnualLeaveUsage(agent, year, -oldDuration);
+      await agent.save();
     } else if (wasActive && isNowActive) {
       // Reste actif, ajustement si modification
-      if (oldType !== "Annuel" && newType === "Annuel") {
-        if (newDuration > agent.solde_conge) {
-          return res.status(400).json({
-            success: false,
-            message: `Le solde de congé annuel de l'agent est insuffisant (Solde disponible: ${agent.solde_conge} jours, durée demandée: ${newDuration} jours).`,
-          });
-        }
-        agent.solde_conge -= newDuration;
-        agent.conge_pris = (agent.conge_pris || 0) + newDuration;
-        await agent.save();
-      } else if (oldType === "Annuel" && newType !== "Annuel") {
-        agent.solde_conge += oldDuration;
-        agent.conge_pris = Math.max(0, (agent.conge_pris || 0) - oldDuration);
-        await agent.save();
-      } else if (oldType === "Annuel" && newType === "Annuel") {
+      if (!requestedYear || Number.isNaN(requestedYear)) {
+        return res.status(400).json({
+          success: false,
+          message: "L'année du congé est requise.",
+        });
+      }
+      const year = requestedYear;
+      const oldYear =
+        conge.annee_conge || new Date(conge.date_deb).getFullYear();
+      if (oldYear === year) {
         const diff = newDuration - oldDuration;
-        if (diff > agent.solde_conge) {
+        const availableByYear = getAnnualLeaveBalance(agent, year);
+        if (diff > availableByYear) {
           return res.status(400).json({
             success: false,
-            message: `Le solde restant de l'agent est insuffisant (Disponible: ${agent.solde_conge + oldDuration} jours, durée demandée: ${newDuration} jours).`,
+            message: `Le solde restant de l'agent pour ${year} est insuffisant (Disponible: ${availableByYear} jours, durée demandée: ${newDuration} jours).`,
           });
         }
-        agent.solde_conge -= diff;
-        agent.conge_pris = Math.max(0, (agent.conge_pris || 0) + diff);
+        updateAnnualLeaveUsage(agent, year, diff);
+        await agent.save();
+      } else {
+        updateAnnualLeaveUsage(agent, oldYear, -oldDuration);
+        const availableByYear = getAnnualLeaveBalance(agent, year);
+        if (newDuration > availableByYear) {
+          return res.status(400).json({
+            success: false,
+            message: `Le solde restant de l'agent pour ${year} est insuffisant (Disponible: ${availableByYear} jours, durée demandée: ${newDuration} jours).`,
+          });
+        }
+        updateAnnualLeaveUsage(agent, year, newDuration);
         await agent.save();
       }
     }
@@ -250,11 +311,11 @@ exports.remove = async (req, res) => {
 
     const agent = await Agent.findById(doc.id_agent);
 
-    // Rembourser le solde de congés annuel si actif
-    if (agent && isLeaveActive(doc.statut) && doc.type_conge === "Annuel") {
+    // Rembourser le solde de congés par année si actif
+    if (agent && isLeaveActive(doc.statut)) {
       const duration = getDurationInDays(doc.date_deb, doc.date_fin);
-      agent.solde_conge = (agent.solde_conge || 0) + duration;
-      agent.conge_pris = Math.max(0, (agent.conge_pris || 0) - duration);
+      const year = doc.annee_conge || new Date(doc.date_deb).getFullYear();
+      updateAnnualLeaveUsage(agent, year, -duration);
       await agent.save();
     }
 

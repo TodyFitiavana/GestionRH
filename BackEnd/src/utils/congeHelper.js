@@ -4,6 +4,7 @@ const Mission = require("../models/Mission");
 const Absence = require("../models/Absence");
 
 const ANNUAL_LEAVE_INCREMENT = 30;
+const DEFAULT_ANNUAL_LEAVE_PER_YEAR = 30;
 
 const getYearDifference = (fromDate, toDate) => {
   const from = new Date(fromDate);
@@ -18,6 +19,63 @@ const getYearDifference = (fromDate, toDate) => {
   }
 
   return Math.max(years, 0);
+};
+
+const getOrCreateYearEntry = (agent, year) => {
+  if (!agent.solde_conge_par_annee) {
+    agent.solde_conge_par_annee = [];
+  }
+  const annee = Number(year);
+  let entry = agent.solde_conge_par_annee.find((e) => e.annee === annee);
+  if (!entry) {
+    entry = {
+      annee,
+      solde: DEFAULT_ANNUAL_LEAVE_PER_YEAR,
+      pris: 0,
+    };
+    agent.solde_conge_par_annee.push(entry);
+  }
+  return entry;
+};
+
+const getAnnualLeaveEntry = (agent, year) => {
+  if (!agent?.solde_conge_par_annee) return null;
+  return agent.solde_conge_par_annee.find((e) => e.annee === Number(year));
+};
+
+const getAnnualLeaveBalance = (agent, year) => {
+  const entry = getAnnualLeaveEntry(agent, year);
+  if (!entry) return DEFAULT_ANNUAL_LEAVE_PER_YEAR;
+  const pris = entry.pris ?? 0;
+  if (entry.solde !== undefined && entry.solde !== null) {
+    return entry.solde;
+  }
+  return Math.max(0, DEFAULT_ANNUAL_LEAVE_PER_YEAR - pris);
+};
+
+const syncAgentGlobalLeaveFromYearBalances = (agent) => {
+  if (!Array.isArray(agent.solde_conge_par_annee)) return;
+  agent.solde_conge = agent.solde_conge_par_annee.reduce(
+    (sum, entry) => sum + (entry?.solde || 0),
+    0,
+  );
+  agent.conge_pris = agent.solde_conge_par_annee.reduce(
+    (sum, entry) => sum + (entry?.pris || 0),
+    0,
+  );
+};
+
+const updateAnnualLeaveUsage = (agent, year, diff) => {
+  const entry = getOrCreateYearEntry(agent, year);
+  if (diff > 0) {
+    entry.solde = Math.max(0, (entry.solde || 0) - diff);
+    entry.pris = (entry.pris || 0) + diff;
+  } else {
+    entry.solde = (entry.solde || 0) + Math.abs(diff);
+    entry.pris = Math.max(0, (entry.pris || 0) + diff);
+  }
+  syncAgentGlobalLeaveFromYearBalances(agent);
+  return entry;
 };
 
 const renewAgentLeaveBalanceIfNeeded = async (agent) => {
@@ -47,12 +105,37 @@ const renewAgentLeaveBalanceIfNeeded = async (agent) => {
     modified = true;
   }
 
+  if (!Array.isArray(agent.solde_conge_par_annee)) {
+    agent.solde_conge_par_annee = [];
+  }
+
   if (currentYear > lastRenewalYear) {
-    const yearsDiff = currentYear - lastRenewalYear;
-    agent.solde_conge += ANNUAL_LEAVE_INCREMENT * yearsDiff;
+    for (let y = lastRenewalYear + 1; y <= currentYear; y += 1) {
+      if (!agent.solde_conge_par_annee.some((e) => e.annee === y)) {
+        agent.solde_conge_par_annee.push({
+          annee: y,
+          solde: ANNUAL_LEAVE_INCREMENT,
+          pris: 0,
+        });
+      }
+    }
     agent.dernier_renouvellement_conge = currentYear;
     modified = true;
+  } else if (
+    !agent.solde_conge_par_annee.some((e) => e.annee === currentYear)
+  ) {
+    agent.solde_conge_par_annee.push({
+      annee: currentYear,
+      solde:
+        agent.solde_conge !== undefined
+          ? agent.solde_conge
+          : ANNUAL_LEAVE_INCREMENT,
+      pris: agent.conge_pris !== undefined ? agent.conge_pris : 0,
+    });
+    modified = true;
   }
+
+  syncAgentGlobalLeaveFromYearBalances(agent);
 
   if (modified) {
     await agent.save();
@@ -65,16 +148,14 @@ const createCareerNotificationIfNeeded = async (agent) => {
   if (
     !agent ||
     !agent._id ||
-    !agent.date_nomination ||
+    !agent.date_echelon ||
     !agent.id_grade?.nom_grade
   ) {
     return;
   }
 
-  const yearsSinceNomination = getYearDifference(
-    agent.date_nomination,
-    new Date(),
-  );
+  const referenceDate = agent.date_echelon;
+  const yearsSinceNomination = getYearDifference(referenceDate, new Date());
   let type;
   let message;
 
@@ -171,4 +252,10 @@ module.exports = {
   renewAgentLeaveBalanceIfNeeded,
   refreshAgentSituationFromLeaves,
   createCareerNotificationIfNeeded,
+  getOrCreateYearEntry,
+  getAnnualLeaveEntry,
+  getAnnualLeaveBalance,
+  updateAnnualLeaveUsage,
+  syncAgentGlobalLeaveFromYearBalances,
+  DEFAULT_ANNUAL_LEAVE_PER_YEAR,
 };

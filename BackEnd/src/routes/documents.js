@@ -29,14 +29,21 @@ const upload = multer({
 // Créer/Importer un document pour un agent
 router.post("/", upload.single("fichier"), async (req, res) => {
   try {
-    const { type, id_agent } = req.body;
+    const { type, id_agent, commentaire } = req.body;
     if (!req.file) {
-      return res.status(400).json({ success: false, message: "Aucun fichier fourni" });
+      return res
+        .status(400)
+        .json({ success: false, message: "Aucun fichier fourni" });
     }
     if (!type || !id_agent) {
       // Supprimer le fichier si les autres données sont manquantes
       fs.unlinkSync(req.file.path);
-      return res.status(400).json({ success: false, message: "Le type et l'agent sont obligatoires" });
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Le type et l'agent sont obligatoires",
+        });
     }
 
     const sizeInMB = (req.file.size / (1024 * 1024)).toFixed(1);
@@ -45,6 +52,7 @@ router.post("/", upload.single("fichier"), async (req, res) => {
       type,
       taille: `${sizeInMB} MB`,
       chemin: `uploads/${req.file.filename}`,
+      commentaire: commentaire || "",
       id_agent,
     });
 
@@ -62,7 +70,9 @@ router.delete("/:id", async (req, res) => {
   try {
     const doc = await Document.findById(req.params.id);
     if (!doc) {
-      return res.status(404).json({ success: false, message: "Document introuvable" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Document introuvable" });
     }
 
     // Supprimer le fichier du disque

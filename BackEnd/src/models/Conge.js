@@ -27,6 +27,9 @@ const congeSchema = new mongoose.Schema(
       type: Date,
       required: [true, "La date de fin est obligatoire"],
     },
+    annee_conge: {
+      type: Number,
+    },
     motif: {
       type: String,
       trim: true,
