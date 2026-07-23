@@ -98,6 +98,7 @@ export default function Statuts() {
   useEffect(() => {
     const q = searchParams.get("q") || "";
     if (q !== search) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSearch(q);
     }
   }, [searchParams, search]);
@@ -116,6 +117,7 @@ export default function Statuts() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
 

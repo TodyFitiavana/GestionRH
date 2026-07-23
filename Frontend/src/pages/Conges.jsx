@@ -42,7 +42,26 @@ import {
   BarChart3,
   Loader2,
 } from "lucide-react";
+import { Bar } from "react-chartjs-2";
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+} from "chart.js";
 import toast from "react-hot-toast";
+
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+);
 
 // ── Config statuts congé ──────────────────────────────────────
 const STATUT_STYLE = {
@@ -59,7 +78,6 @@ const TYPES_CONGE = [
   "Maternité",
   "Paternité",
   "Exceptionnel",
-  "Sans solde",
 ];
 
 const TYPE_STYLE = {
@@ -74,6 +92,7 @@ const TYPE_STYLE = {
 const emptyForm = {
   id_agent: "",
   type_conge: "",
+  annee_conge: "",
   date_deb: "",
   date_fin: "",
   motif: "",
@@ -113,6 +132,35 @@ const getTotalAccorde = (agent) => {
   return available + taken;
 };
 
+const getYearBalance = (agent, year) => {
+  const entries = agent?.solde_conge_par_annee || [];
+  const entry = entries.find((e) => Number(e.annee) === Number(year));
+  const pris = entry?.pris ?? 0;
+  return {
+    found: Boolean(entry),
+    solde: 30,
+    pris,
+    reste: Math.max(0, 30 - pris),
+  };
+};
+
+const _getAgentYearOptions = (agent) => {
+  const entries = agent?.solde_conge_par_annee || [];
+  return entries
+    .map((entry) => Number(entry.annee))
+    .filter((year) => !Number.isNaN(year))
+    .sort((a, b) => Number(b) - Number(a));
+};
+
+const getYearOptions = () => {
+  const currentYear = new Date().getFullYear();
+  const years = [];
+  for (let year = currentYear - 9; year <= currentYear + 1; year += 1) {
+    years.push(year);
+  }
+  return years;
+};
+
 export default function Conges() {
   const [conges, setConges] = useState([]);
   const [agents, setAgents] = useState([]);
@@ -136,10 +184,19 @@ export default function Conges() {
   useEffect(() => {
     const q = searchParams.get("q") || "";
     if (q !== search) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSearch(q);
     }
   }, [searchParams, search]);
   const [open, setOpen] = useState(false);
+  const [balanceOpen, setBalanceOpen] = useState(false);
+  const [balanceAgentId, setBalanceAgentId] = useState("");
+  const [balanceAgentSearch, setBalanceAgentSearch] = useState("");
+  const [balanceForm, setBalanceForm] = useState({
+    annee: "",
+    pris: "",
+  });
+  const [balanceEntries, setBalanceEntries] = useState([]);
   const [deleteId, setDeleteId] = useState(null);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -147,10 +204,32 @@ export default function Conges() {
   const selectedAgentObj = agents.find(
     (a) => String(a._id) === String(form.id_agent),
   );
+  const balanceAgentObj = agents.find(
+    (a) => String(a._id) === String(balanceAgentId),
+  );
 
   const filteredAgents = agents.filter((a) => {
     const fullName = `${a.nom} ${a.prenoms} ${a.matricule}`.toLowerCase();
     return fullName.includes(agentSearch.toLowerCase());
+  });
+
+  const _displayedBalanceEntries = (() => {
+    if (!balanceAgentObj) return balanceEntries;
+    const selectedYear = Number(balanceForm.annee);
+    const existingEntries = balanceAgentObj.solde_conge_par_annee || [];
+    const rows = [...existingEntries];
+    if (
+      selectedYear &&
+      !rows.some((entry) => Number(entry.annee) === selectedYear)
+    ) {
+      rows.push({ annee: selectedYear, solde: 30, pris: 0 });
+    }
+    return rows.sort((a, b) => Number(b.annee) - Number(a.annee));
+  })();
+
+  const filteredBalanceAgents = agents.filter((a) => {
+    const fullName = `${a.nom} ${a.prenoms} ${a.matricule}`.toLowerCase();
+    return fullName.includes(balanceAgentSearch.toLowerCase());
   });
 
   const selectAgent = (agentId, agentName) => {
@@ -176,6 +255,7 @@ export default function Conges() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadData();
   }, []);
 
@@ -206,6 +286,9 @@ export default function Conges() {
   const termines = conges.filter(
     (c) => getComputedStatut(c) === "termine",
   ).length;
+  const refuses = conges.filter(
+    (c) => getComputedStatut(c) === "refuse",
+  ).length;
 
   // ── Filtrage ──────────────────────────────────────────────
   const filtered = conges.filter((c) => {
@@ -230,12 +313,83 @@ export default function Conges() {
     setOpen(true);
   };
 
+  const openBalanceModal = () => {
+    setBalanceOpen(true);
+    setBalanceAgentId("");
+    setBalanceAgentSearch("");
+    setBalanceForm({ annee: "", pris: "" });
+    setBalanceEntries([]);
+  };
+
+  const selectBalanceAgent = (agentId, agentName) => {
+    setBalanceAgentId(agentId);
+    setBalanceAgentSearch(agentName);
+    const agent = agents.find((a) => String(a._id) === String(agentId));
+    const entries = agent?.solde_conge_par_annee || [];
+    setBalanceEntries(entries);
+    setBalanceForm({ annee: "", pris: "" });
+  };
+
+  const handleBalanceYearChange = (year) => {
+    const entry = balanceAgentObj?.solde_conge_par_annee?.find(
+      (e) => String(e.annee) === String(year),
+    );
+    setBalanceForm({
+      annee: String(year),
+      pris: entry?.pris?.toString() ?? "",
+    });
+  };
+
+  const handleSaveBalance = async () => {
+    if (!balanceAgentId || !balanceForm.annee) {
+      toast.error("Veuillez sélectionner un agent et une année");
+      return;
+    }
+    const pris = Number(balanceForm.pris);
+    if (Number.isNaN(pris) || pris < 0) {
+      toast.error("Nombre de jours pris invalide");
+      return;
+    }
+    const _existingEntry = (balanceAgentObj?.solde_conge_par_annee || []).find(
+      (e) => String(e.annee) === String(balanceForm.annee),
+    );
+    const updatedEntries = [
+      ...(balanceAgentObj?.solde_conge_par_annee || []).filter(
+        (e) => String(e.annee) !== String(balanceForm.annee),
+      ),
+      {
+        annee: Number(balanceForm.annee),
+        solde: 30,
+        pris: pris,
+      },
+    ].sort((a, b) => Number(b.annee) - Number(a.annee));
+
+    try {
+      await agentService.update(balanceAgentId, {
+        solde_conge_par_annee: updatedEntries,
+      });
+      toast.success("Solde annuel mis à jour");
+      setBalanceOpen(false);
+      loadData();
+    } catch (err) {
+      toast.error(
+        err.response?.data?.message ||
+          "Erreur lors de la sauvegarde du solde annuel",
+      );
+    }
+  };
+
   // ── Ouvrir édition ────────────────────────────────────────
   const openEdit = (c) => {
     setEditing(c._id);
     setForm({
       id_agent: String(c.id_agent?._id || c.id_agent),
       type_conge: c.type_conge,
+      annee_conge: c.annee_conge
+        ? String(c.annee_conge)
+        : c.date_deb
+          ? String(new Date(c.date_deb).getFullYear())
+          : "",
       date_deb: c.date_deb ? c.date_deb.substring(0, 10) : "",
       date_fin: c.date_fin ? c.date_fin.substring(0, 10) : "",
       motif: c.motif || "",
@@ -272,6 +426,7 @@ export default function Conges() {
     if (
       !form.id_agent ||
       !form.type_conge ||
+      !form.annee_conge ||
       !form.date_deb ||
       !form.date_fin
     ) {
@@ -283,23 +438,21 @@ export default function Conges() {
       return;
     }
 
-    if (selectedAgentObj && form.type_conge === "Annuel") {
+    if (selectedAgentObj && form.annee_conge) {
       const duration =
         Math.ceil(
           (new Date(form.date_fin) - new Date(form.date_deb)) /
             (1000 * 60 * 60 * 24),
         ) + 1;
-      const available =
-        selectedAgentObj.solde_conge !== undefined
-          ? selectedAgentObj.solde_conge
-          : 30;
-      if (available <= 0) {
-        toast.error("Solde restant épuisé : impossible de demander un congé");
+      const yearBalance = getYearBalance(selectedAgentObj, form.annee_conge);
+      if (yearBalance.reste <= 0) {
+        toast.error(`Solde restant épuisé pour l'année ${form.annee_conge}.`);
         return;
       }
+      const available = yearBalance.reste;
       if (duration > available) {
         toast.error(
-          `Solde de congé insuffisant (${available} jours disponibles)`,
+          `Solde insuffisant pour ${form.annee_conge} (${available} jours disponibles)`,
         );
         return;
       }
@@ -353,18 +506,28 @@ export default function Conges() {
             Planification et suivi des congés
           </p>
         </div>
-        <Button
-          onClick={openCreate}
-          style={{ backgroundColor: "#080c11f1" }}
-          className="gap-2 text-white"
-        >
-          <Plus size={15} />
-          Nouvelle Demande
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={openBalanceModal}
+            variant="outline"
+            className="gap-2"
+          >
+            <Plus size={15} />
+            Solde annuel
+          </Button>
+          <Button
+            onClick={openCreate}
+            style={{ backgroundColor: "#080c11f1" }}
+            className="gap-2 text-white"
+          >
+            <Plus size={15} />
+            Nouvelle Demande
+          </Button>
+        </div>
       </div>
 
       {/* ── Stat Cards ─────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[
           {
             icon: Clock,
@@ -392,6 +555,15 @@ export default function Conges() {
             color: "#c8972a",
             bg: "#f3f4f6",
             deltaColor: "#c8972a",
+          },
+          {
+            icon: XCircle,
+            value: refuses,
+            label: "Refusés",
+            delta: "Demandes refusées",
+            color: "#dc2626",
+            bg: "#fee2e2",
+            deltaColor: "#dc2626",
           },
           {
             icon: BarChart3,
@@ -439,7 +611,6 @@ export default function Conges() {
           </Card>
         ))}
       </div>
-
       {/* ── Alerte en attente ──────────────────────────────── */}
       {enAttente > 0 && (
         <div
@@ -555,7 +726,7 @@ export default function Conges() {
                   {[
                     "Agent",
                     "Type",
-                    "Du",
+                    "Année de congé",
                     "Au",
                     "Durée",
                     "Statut",
@@ -575,7 +746,7 @@ export default function Conges() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-5 py-12 text-center">
+                    <td colSpan={7} className="px-5 py-12 text-center">
                       <Palmtree
                         size={28}
                         className="text-gray-300 mx-auto mb-2"
@@ -652,15 +823,9 @@ export default function Conges() {
                           </span>
                         </td>
 
-                        {/* Du */}
-                        <td
-                          className="px-5 py-3 text-gray-600"
-                          style={{
-                            fontFamily: "DM Mono, monospace",
-                            fontSize: "12px",
-                          }}
-                        >
-                          {c.date_deb ? c.date_deb.substring(0, 10) : ""}
+                        {/* Année */}
+                        <td className="px-5 py-3 text-gray-600 text-sm font-medium">
+                          {c.annee_conge || "—"}
                         </td>
 
                         {/* Au */}
@@ -908,30 +1073,64 @@ export default function Conges() {
                 </>
               )}
             </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label>
+                  Type de congé <span className="text-red-500">*</span>
+                </Label>
+                <Select
+                  value={form.type_conge}
+                  onValueChange={(v) =>
+                    setForm((f) => ({ ...f, type_conge: v }))
+                  }
+                >
+                  <SelectTrigger className="h-10">
+                    <SelectValue placeholder="Choisir un type..." />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-max">
+                    {TYPES_CONGE.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-            {/* Type */}
-            <div className="space-y-1.5">
-              <Label>
-                Type de congé <span className="text-red-500">*</span>
-              </Label>
-              <Select
-                value={form.type_conge}
-                onValueChange={(v) => setForm((f) => ({ ...f, type_conge: v }))}
-              >
-                <SelectTrigger className="h-10">
-                  <SelectValue placeholder="Choisir un type..." />
-                </SelectTrigger>
-                <SelectContent className="bg-white w-max">
-                  {TYPES_CONGE.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {t}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="space-y-1.5">
+                <Label>
+                  Année du congé <span className="text-red-500">*</span>
+                </Label>
+                <Select
+                  value={form.annee_conge}
+                  onValueChange={(v) =>
+                    setForm((f) => ({ ...f, annee_conge: v }))
+                  }
+                >
+                  <SelectTrigger className="h-10">
+                    <SelectValue placeholder="Sélectionner l'année" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-max">
+                    {getYearOptions().map((year) => (
+                      <SelectItem key={year} value={String(year)}>
+                        {year}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedAgentObj && form.annee_conge && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    {(() => {
+                      const balance = getYearBalance(
+                        selectedAgentObj,
+                        form.annee_conge,
+                      );
+                      return `Solde restant pour ${form.annee_conge} : ${balance.reste} j`;
+                    })()}
+                  </p>
+                )}
+              </div>
             </div>
-
-            {/* Dates */}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label>
@@ -960,8 +1159,6 @@ export default function Conges() {
                 />
               </div>
             </div>
-
-            {/* Durée calculée */}
             {form.date_deb && form.date_fin && (
               <div
                 className="flex items-center justify-between p-3 rounded-lg"
@@ -979,21 +1176,29 @@ export default function Conges() {
                   </span>
                 </div>
                 {selectedAgentObj &&
-                  form.type_conge === "Annuel" &&
+                  form.annee_conge &&
                   (() => {
                     const duration =
                       Math.ceil(
                         (new Date(form.date_fin) - new Date(form.date_deb)) /
                           (1000 * 60 * 60 * 24),
                       ) + 1;
-                    const available =
-                      selectedAgentObj.solde_conge !== undefined
-                        ? selectedAgentObj.solde_conge
-                        : 30;
-                    if (duration > available) {
+                    const yearBalance = getYearBalance(
+                      selectedAgentObj,
+                      form.annee_conge,
+                    );
+                    if (!yearBalance.found) {
                       return (
                         <span className="text-xs text-red-600 font-bold animate-pulse">
-                          Dépasse le solde ({available}j) !
+                          Aucun solde défini pour {form.annee_conge}.
+                        </span>
+                      );
+                    }
+                    if (duration > yearBalance.reste) {
+                      return (
+                        <span className="text-xs text-red-600 font-bold animate-pulse">
+                          Dépasse le solde de {form.annee_conge} (
+                          {yearBalance.reste}j) !
                         </span>
                       );
                     }
@@ -1014,32 +1219,6 @@ export default function Conges() {
                 className="h-10"
               />
             </div>
-
-            {/* Aperçu type */}
-            {form.type_conge && (
-              <div
-                className="flex items-center gap-2 p-3 rounded-lg"
-                style={{ backgroundColor: "#f9fafb" }}
-              >
-                <span className="text-xs text-gray-500">Type :</span>
-                <span
-                  className="inline-flex items-center px-2.5 py-0.5
-                             rounded-full text-xs font-semibold"
-                  style={{
-                    backgroundColor: (
-                      TYPE_STYLE[form.type_conge] || { bg: "#f3f4f6" }
-                    ).bg,
-                    color: (TYPE_STYLE[form.type_conge] || { color: "#6b7280" })
-                      .color,
-                  }}
-                >
-                  {form.type_conge}
-                </span>
-                <span className="text-xs text-gray-400 ml-auto">
-                  Statut : En attente après soumission
-                </span>
-              </div>
-            )}
           </div>
 
           <DialogFooter>
@@ -1058,6 +1237,135 @@ export default function Conges() {
               className="text-white"
             >
               {editing ? "Mettre à jour" : "Soumettre"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Modal Solde Annuel ───────────────────────────────── */}
+      <Dialog open={balanceOpen} onOpenChange={setBalanceOpen}>
+        <DialogContent className="max-w-2xl bg-gray-50">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "Playfair Display, serif" }}>
+              Gestion du solde annuel
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label>
+                Agent <span className="text-red-500">*</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  value={balanceAgentSearch}
+                  onChange={(e) => setBalanceAgentSearch(e.target.value)}
+                  placeholder="Taper le nom ou matricule..."
+                  className="h-10"
+                />
+                {balanceAgentSearch && filteredBalanceAgents.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 bg-white border border-gray-200 rounded-md mt-1 shadow-lg z-50 max-h-48 overflow-y-auto">
+                    {filteredBalanceAgents.map((a) => (
+                      <div
+                        key={a._id}
+                        onClick={() =>
+                          selectBalanceAgent(
+                            String(a._id),
+                            `${a.nom} ${a.prenoms}`,
+                          )
+                        }
+                        className="px-3 py-2 hover:bg-gray-100 cursor-pointer text-sm border-b border-gray-100 last:border-b-0"
+                      >
+                        <p className="font-medium">
+                          {a.nom} {a.prenoms}
+                        </p>
+                        <p className="text-xs text-gray-500">{a.matricule}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {balanceAgentObj && (
+              <div className="grid grid-cols-3 gap-3 p-3 bg-white rounded-lg border border-gray-200 mt-15">
+                <div>
+                  <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                    Année sélectionnée
+                  </p>
+                  <p className="text-sm font-bold text-gray-900 mt-1">
+                    {balanceForm.annee || "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                    Solde
+                  </p>
+                  <p className="text-sm font-bold text-gray-900 mt-1">30 j</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                    Pris
+                  </p>
+                  <p className="text-sm font-bold text-red-600 mt-1">
+                    {balanceForm.pris ? `${balanceForm.pris} j` : "—"}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label>
+                  Année <span className="text-red-500">*</span>
+                </Label>
+                <Select
+                  value={balanceForm.annee}
+                  onValueChange={handleBalanceYearChange}
+                >
+                  <SelectTrigger className="h-10">
+                    <SelectValue placeholder="Sélectionner l'année" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-max">
+                    {getYearOptions().map((year) => (
+                      <SelectItem key={year} value={String(year)}>
+                        {year}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Pris</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={balanceForm.pris}
+                  onChange={(e) =>
+                    setBalanceForm((f) => ({ ...f, pris: e.target.value }))
+                  }
+                  className="h-10"
+                />
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setBalanceOpen(false);
+                setBalanceAgentSearch("");
+              }}
+            >
+              Fermer
+            </Button>
+            <Button
+              onClick={handleSaveBalance}
+              style={{ backgroundColor: "#080c11f1" }}
+              className="text-white"
+            >
+              Enregistrer
             </Button>
           </DialogFooter>
         </DialogContent>

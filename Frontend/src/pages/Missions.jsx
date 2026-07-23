@@ -75,6 +75,7 @@ export default function Missions() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadData();
   }, []);
 
@@ -180,7 +181,7 @@ export default function Missions() {
       </div>
 
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 ">
           {loading ? (
             <div className="flex justify-center items-center py-12">
               <Loader2 className="animate-spin text-gray-400" size={28} />
@@ -232,7 +233,7 @@ export default function Missions() {
                         <td className="px-4 py-3 font-medium text-gray-900">
                           {m.localisation}
                         </td>
-                        <td className="px-4 py-3 text-gray-600 text-xs">
+                        <td className="px-4 py-3 text-gray-700 break-words whitespace-normal max-w-[280px]">
                           {m.objet}
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-gray-500">

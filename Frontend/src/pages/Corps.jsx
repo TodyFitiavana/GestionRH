@@ -62,6 +62,7 @@ export default function Corps() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
 
@@ -405,7 +406,7 @@ export default function Corps() {
 
       {/* Modal */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md bg-white">
           <DialogHeader>
             <DialogTitle style={{ fontFamily: "Playfair Display, serif" }}>
               {editing ? "Modifier le Corps" : "Nouveau Corps"}

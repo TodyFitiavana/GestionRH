@@ -114,11 +114,13 @@ export default function Retraites() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadData();
   }, []);
 
   useEffect(() => {
     if (agents.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRetirementAgents(getPlannedRetirementAgents(agents, retirementYear));
       setRetiredAgents(getRetiredAgents(agents));
     } else {

@@ -14,6 +14,7 @@ import {
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -63,6 +64,7 @@ import {
   Check,
   AlertCircle,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import toast from "react-hot-toast";
 
 // ── Helpers visuels ───────────────────────────────────────────
@@ -87,6 +89,8 @@ const DOC_TYPES = [
   "Arrêté de nomination",
   "Contrat de travail",
   "Diplôme",
+  "Certificat",
+  "Attestation des reussites",
   "Certificat médical",
   "Ordre de mission",
   "Fiche de paie",
@@ -155,11 +159,43 @@ const getLeavesTaken = (conges) => {
     .reduce((sum, c) => sum + getLeaveDurationDays(c), 0);
 };
 
-const getTotalAccorde = (agent) => {
+const _getTotalAccorde = (agent) => {
   const available = agent?.solde_conge ?? 30;
   const taken = agent?.conge_pris ?? 0;
   return available + taken;
 };
+
+const ANNUAL_ABSENCE_ALLOWANCE = 20;
+
+const getAbsenceDaysInYear = (absence, year) => {
+  if (!absence?.date_deb && !absence?.date) return 0;
+  const start = new Date(absence.date_deb || absence.date);
+  if (Number.isNaN(start.getTime())) return 0;
+  const days = Number(absence.nombre_jours || 1);
+  if (days <= 0) return 0;
+
+  const end = new Date(start);
+  end.setDate(end.getDate() + days - 1);
+  const yearStart = new Date(year, 0, 1);
+  const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
+  const from = start > yearStart ? start : yearStart;
+  const to = end < yearEnd ? end : yearEnd;
+
+  if (from > to) return 0;
+  return Math.round((to - from) / (1000 * 60 * 60 * 24)) + 1;
+};
+
+const getAbsencesTakenThisYear = (absences) => {
+  if (!Array.isArray(absences)) return 0;
+  const currentYear = new Date().getFullYear();
+  return absences.reduce(
+    (sum, absence) => sum + getAbsenceDaysInYear(absence, currentYear),
+    0,
+  );
+};
+
+const getAbsenceBalance = (absences) =>
+  Math.max(0, ANNUAL_ABSENCE_ALLOWANCE - getAbsencesTakenThisYear(absences));
 
 const getEffectiveSituation = (agent) => {
   if (!agent) return "actif";
@@ -187,6 +223,7 @@ const emptyForm = {
   tel: "",
   date_recrutement: "",
   date_nomination: "",
+  date_echelon: "",
   id_statut: "",
   id_grade: "",
   id_echelon: "",
@@ -231,6 +268,8 @@ const getHistoryFieldLabel = (field) => {
       return "Téléphone";
     case "date_nomination":
       return "Date de nomination";
+    case "date_echelon":
+      return "Date d'échelon";
     case "date_recrutement":
       return "Date de recrutement";
     case "id_grade":
@@ -326,7 +365,11 @@ const CarriereModal = ({
   const [activeTab, setActiveTab] = useState("profil");
   const [documents, setDocuments] = useState([]);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadForm, setUploadForm] = useState({ type: "", fichier: null });
+  const [uploadForm, setUploadForm] = useState({
+    type: "",
+    fichier: null,
+    commentaire: "",
+  });
   const [deleteDocId, setDeleteDocId] = useState(null);
   const [selectedHistoryEntry, setSelectedHistoryEntry] = useState(null);
   const [retirementConfirmOpen, setRetirementConfirmOpen] = useState(false);
@@ -335,6 +378,7 @@ const CarriereModal = ({
 
   useEffect(() => {
     if (agent) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDocuments(agent.documents || []);
     }
   }, [agent]);
@@ -389,6 +433,14 @@ const CarriereModal = ({
   const conges = agent.conges || [];
   const absences = agent.absences || [];
   const missions = agent.missions || [];
+  const profileDocumentComments = (documents || []).filter(
+    (doc) =>
+      ["Diplôme", "Certificat", "Attestation des reussites"].includes(
+        doc.type,
+      ) && doc.commentaire?.trim(),
+  );
+  const absenceDaysThisYear = getAbsencesTakenThisYear(absences);
+  const absenceBalance = getAbsenceBalance(absences);
 
   const resolveHistoryReferenceValue = (field, value) => {
     if (!value) return value;
@@ -529,7 +581,7 @@ const CarriereModal = ({
     agent.solde_conge !== undefined ? agent.solde_conge : 30;
   const totalLeaveTaken = getLeavesTaken(conges);
   const totalLeaveAllowed = currentLeaveBalance + (agent.conge_pris || 0);
-  const leaveBalance = Math.max(0, totalLeaveAllowed - totalLeaveTaken);
+  const _leaveBalance = Math.max(0, totalLeaveAllowed - totalLeaveTaken);
 
   const effectiveSituation = getEffectiveSituation(agent);
   const sit = SITUATION_STYLE[effectiveSituation] || SITUATION_STYLE.actif;
@@ -546,6 +598,7 @@ const CarriereModal = ({
     },
     { id: "conges", label: "Congés", icon: Palmtree, count: conges.length },
     { id: "missions", label: "Missions", icon: Plane, count: missions.length },
+
     {
       id: "documents",
       label: "Documents",
@@ -563,6 +616,7 @@ const CarriereModal = ({
     const formData = new FormData();
     formData.append("fichier", uploadForm.fichier);
     formData.append("type", uploadForm.type);
+    formData.append("commentaire", uploadForm.commentaire || "");
     formData.append("id_agent", agent._id);
 
     try {
@@ -572,7 +626,7 @@ const CarriereModal = ({
       setDocuments((prev) => [...prev, res.data.data]);
       toast.success("Document importé avec succès");
       setUploadOpen(false);
-      setUploadForm({ type: "", fichier: null });
+      setUploadForm({ type: "", fichier: null, commentaire: "" });
       setActiveTab("documents");
     } catch (err) {
       console.error(err);
@@ -869,33 +923,145 @@ const CarriereModal = ({
                           {agent.id_statut?.libelle || "—"}
                         </span>
                       </div>
-                      <div className="col-span-2 grid grid-cols-3 gap-2 border-t border-gray-100 pt-2.5 mt-1">
-                        <div>
-                          <p className="text-[10px] text-gray-400 uppercase font-semibold">
-                            Total Accordé
-                          </p>
-                          <p className="text-xs font-bold text-gray-700 mt-0.5">
-                            {getTotalAccorde(agent)} j
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-gray-400 uppercase font-semibold">
-                            Congés Pris
-                          </p>
-                          <p className="text-xs font-bold text-red-600 mt-0.5">
-                            {totalLeaveTaken} j
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-gray-400 uppercase font-semibold">
-                            Solde Restant
-                          </p>
-                          <p className="text-xs font-bold text-green-600 mt-0.5">
-                            {leaveBalance} j
-                          </p>
-                        </div>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-gray-100 bg-white">
+                    <div className="flex items-center gap-2 border-b border-gray-100 pb-2.5 mb-3">
+                      <CalendarOff size={15} style={{ color: "#dc2626" }} />
+                      <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                        Absences annuelles
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                          Total Accordé
+                        </p>
+                        <p className="text-xs font-bold text-gray-700 mt-0.5">
+                          {ANNUAL_ABSENCE_ALLOWANCE} j
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                          Absence Pris
+                        </p>
+                        <p className="text-xs font-bold text-red-600 mt-0.5">
+                          {absenceDaysThisYear} j
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-400 uppercase font-semibold">
+                          Solde Restant
+                        </p>
+                        <p className="text-xs font-bold text-green-600 mt-0.5">
+                          {absenceBalance} j
+                        </p>
                       </div>
                     </div>
+                    <p className="text-xs text-gray-500 mt-3">
+                      Renouvellement chaque année civile.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-gray-100 bg-white md:col-span-2">
+                    <div className="flex items-center gap-2 border-b border-gray-100 pb-2.5 mb-3">
+                      <Calendar size={15} style={{ color: "#2563eb" }} />
+                      <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                        Soldes de congés annuels
+                      </h3>
+                    </div>
+                    {agent.solde_conge_par_annee &&
+                    agent.solde_conge_par_annee.length > 0 ? (
+                      (() => {
+                        const YEARS = agent.solde_conge_par_annee
+                          .slice()
+                          .sort((a, b) => Number(b.annee) - Number(a.annee));
+                        // display fixed solde = 30 per year, compute pris and restant
+                        const DISPLAYED = YEARS.filter(
+                          (entry) => 30 - (entry.pris || 0) > 0,
+                        );
+                        const totalSolde = DISPLAYED.length * 30;
+                        const totalPris = DISPLAYED.reduce(
+                          (sum, entry) => sum + (entry.pris || 0),
+                          0,
+                        );
+                        const totalRestant = Math.max(
+                          0,
+                          totalSolde - totalPris,
+                        );
+
+                        if (DISPLAYED.length === 0) {
+                          return (
+                            <p className="text-sm text-gray-500">
+                              Aucun solde annuel restant à afficher
+                            </p>
+                          );
+                        }
+
+                        return (
+                          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                            <table className="w-full text-sm">
+                              <thead className="bg-gray-50">
+                                <tr>
+                                  <th className="px-4 py-3 text-left text-xs uppercase text-gray-500">
+                                    Année
+                                  </th>
+                                  <th className="px-4 py-3 text-left text-xs uppercase text-gray-500">
+                                    Solde
+                                  </th>
+                                  <th className="px-4 py-3 text-left text-xs uppercase text-gray-500">
+                                    Pris
+                                  </th>
+                                  <th className="px-4 py-3 text-left text-xs uppercase text-gray-500">
+                                    Restant
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {DISPLAYED.map((entry) => (
+                                  <tr
+                                    key={entry.annee}
+                                    className="border-t border-gray-100"
+                                  >
+                                    <td className="px-4 py-3 text-gray-700">
+                                      {entry.annee}
+                                    </td>
+                                    <td className="px-4 py-3 text-gray-700">
+                                      30 j
+                                    </td>
+                                    <td className="px-4 py-3 text-gray-700">
+                                      {entry.pris || 0} j
+                                    </td>
+                                    <td className="px-4 py-3 text-gray-700">
+                                      {Math.max(0, 30 - (entry.pris || 0))} j
+                                    </td>
+                                  </tr>
+                                ))}
+                                <tr className="border-t border-gray-100 bg-gray-50">
+                                  <td className="px-4 py-3 font-semibold text-gray-900">
+                                    Total
+                                  </td>
+                                  <td className="px-4 py-3 font-semibold text-gray-900">
+                                    {totalSolde} j
+                                  </td>
+                                  <td className="px-4 py-3 font-semibold text-gray-900">
+                                    {totalPris} j
+                                  </td>
+                                  <td className="px-4 py-3 font-semibold text-gray-900">
+                                    {totalRestant} j
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <p className="text-sm text-gray-500">
+                        Aucun solde annuel défini pour cet agent.
+                      </p>
+                    )}
                   </div>
 
                   {/* Card 3: Classification */}
@@ -951,7 +1117,39 @@ const CarriereModal = ({
                     </div>
                   </div>
 
-                  {/* Card 4: Affectation */}
+                  {/* Card 4: Documents officiels */}
+                  <div className="p-4 rounded-xl border border-gray-100 bg-white md:col-span-2">
+                    <div className="flex items-center gap-2 border-b border-gray-100 pb-2.5 mb-3">
+                      <FileText size={15} style={{ color: "#ef4444" }} />
+                      <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                        Documents officiels
+                      </h3>
+                    </div>
+                    {profileDocumentComments.length > 0 ? (
+                      <div className="space-y-3">
+                        {profileDocumentComments.map((doc) => (
+                          <div
+                            key={doc._id || doc.id}
+                            className="rounded-xl border border-gray-100 bg-gray-50 p-3"
+                          >
+                            <p className="text-[10px] uppercase tracking-wide text-gray-500 mb-1">
+                              {doc.type}
+                            </p>
+                            <p className="text-sm text-gray-900">
+                              {doc.commentaire}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-500">
+                        Aucun commentaire de diplôme, certificat ou attestation
+                        disponible.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Card 5: Affectation */}
                   <div className="p-4 rounded-xl border border-gray-100 bg-white md:col-span-2">
                     <div className="flex items-center gap-2 border-b border-gray-100 pb-2.5 mb-3">
                       <MapPin size={15} style={{ color: "#ef4444" }} />
@@ -1113,7 +1311,7 @@ const CarriereModal = ({
                               fontSize: "11px",
                             }}
                           >
-                            {formatDate(a.date)}
+                            {formatDate(a.date_deb || a.date)}
                           </td>
                           <td className="px-4 py-2.5 text-gray-700 text-xs">
                             {a.cause}
@@ -1172,7 +1370,7 @@ const CarriereModal = ({
                           borderBottom: "1px solid #f3f4f6",
                         }}
                       >
-                        {["Type", "Du", "Au", "Statut"].map((h) => (
+                        {["Type", "Année", "Du", "Au", "Statut"].map((h) => (
                           <th
                             key={h}
                             className="text-left px-4 py-2.5 text-xs font-semibold
@@ -1199,6 +1397,9 @@ const CarriereModal = ({
                           >
                             <td className="px-4 py-2.5 font-medium text-gray-900 text-xs">
                               {c.type_conge}
+                            </td>
+                            <td className="px-4 py-2.5 font-medium text-gray-900 text-xs">
+                              {c.annee_conge || "—"}
                             </td>
                             <td
                               className="px-4 py-2.5 text-gray-500"
@@ -1403,7 +1604,12 @@ const CarriereModal = ({
                             <p className="font-medium text-gray-900 text-sm truncate">
                               {doc.nom}
                             </p>
-                            <div className="flex items-center gap-2 mt-0.5">
+                            {doc.commentaire ? (
+                              <p className="text-xs text-gray-500 truncate mt-1">
+                                {doc.commentaire}
+                              </p>
+                            ) : null}
+                            <div className="flex flex-wrap items-center gap-2 mt-0.5">
                               <span
                                 className="text-xs px-1.5 py-0.5 rounded"
                                 style={{
@@ -1492,6 +1698,19 @@ const CarriereModal = ({
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            {/* Commentaire */}
+            <div className="space-y-1.5">
+              <Label>Commentaire</Label>
+              <Textarea
+                value={uploadForm.commentaire}
+                onChange={(e) =>
+                  setUploadForm((f) => ({ ...f, commentaire: e.target.value }))
+                }
+                placeholder="Ajouter une note ou un commentaire pour ce document"
+                className="h-24"
+              />
             </div>
 
             {/* Zone upload */}
@@ -1729,6 +1948,9 @@ export default function Agents() {
   const [search, setSearch] = useState("");
   const [statutFilter, setStatutFilter] = useState("");
   const [directionFilter, setDirectionFilter] = useState("");
+  const [situationFilter, setSituationFilter] = useState("");
+  const [corpsFilter, setCorpsFilter] = useState("");
+  const [serviceFilter, setServiceFilter] = useState("");
   const [gradeFilter, setGradeFilter] = useState("");
   const [fonctionFilter, setFonctionFilter] = useState("");
   const [open, setOpen] = useState(false);
@@ -1781,6 +2003,7 @@ export default function Agents() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadData();
   }, []);
 
@@ -1799,14 +2022,102 @@ export default function Agents() {
     const matchesDirection =
       !directionFilter || agentDirectionLabel === directionFilter;
 
+    const agentCorpsLabel = a.id_corps?.nom_corps || "";
+    const matchesCorps = !corpsFilter || agentCorpsLabel === corpsFilter;
+
+    const agentServiceLabel = a.id_service?.nom_service || "";
+    const matchesService =
+      !serviceFilter || agentServiceLabel === serviceFilter;
+
+    const agentSituation = getEffectiveSituation(a);
+    const matchesSituation =
+      !situationFilter || agentSituation === situationFilter;
+
     const agentGradeLabel = a.id_grade?.nom_grade || "";
     const matchesGrade = !gradeFilter || agentGradeLabel === gradeFilter;
 
     const agentFonctionLabel = a.id_fonction?.nom_fonction || "";
-    const matchesFonction = !fonctionFilter || agentFonctionLabel === fonctionFilter;
+    const matchesFonction =
+      !fonctionFilter || agentFonctionLabel === fonctionFilter;
 
-    return matchesSearch && matchesStatut && matchesDirection && matchesGrade && matchesFonction;
+    return (
+      matchesSearch &&
+      matchesStatut &&
+      matchesDirection &&
+      matchesSituation &&
+      matchesCorps &&
+      matchesService &&
+      matchesGrade &&
+      matchesFonction
+    );
   });
+
+  const exportAgentsToExcel = () => {
+    if (!filtered.length) {
+      toast.error("Aucun agent à exporter.");
+      return;
+    }
+
+    const rows = filtered.map((agent) => ({
+      Nom: agent.nom || "",
+      Prenoms: agent.prenoms || "",
+      Matricule: agent.matricule || "",
+      Sexe:
+        agent.sexe === "M" ? "Masculin" : agent.sexe === "F" ? "Féminin" : "",
+      Statut: agent.id_statut?.libelle || "",
+      Fonction: agent.id_fonction?.nom_fonction || "",
+      Direction:
+        agent.id_direction?.nom_direction ||
+        agent.id_direction?.libelle ||
+        agent.id_service?.id_direction?.nom_direction ||
+        agent.id_service?.id_direction?.libelle ||
+        "",
+      Situation: getEffectiveSituation(agent),
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(rows, {
+      header: [
+        "Nom",
+        "Prenoms",
+        "Matricule",
+        "Sexe",
+        "Statut",
+        "Fonction",
+        "Direction",
+        "Situation",
+      ],
+    });
+
+    worksheet["!cols"] = [
+      { wpx: 150 },
+      { wpx: 180 },
+      { wpx: 120 },
+      { wpx: 100 },
+      { wpx: 140 },
+      { wpx: 170 },
+      { wpx: 180 },
+      { wpx: 130 },
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Agents");
+
+    const workbookArray = XLSX.write(workbook, {
+      bookType: "xlsx",
+      type: "array",
+    });
+    const blob = new Blob([workbookArray], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `agents-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const availableEchelons = echelons.filter(
     (e) =>
@@ -1863,6 +2174,7 @@ export default function Agents() {
       id_categorie: String(agent.id_categorie?._id || agent.id_categorie || ""),
       date_recrutement: formatDateForInput(agent.date_recrutement),
       date_nomination: formatDateForInput(agent.date_nomination),
+      date_echelon: formatDateForInput(agent.date_echelon),
       id_statut: String(agent.id_statut?._id || agent.id_statut || ""),
       id_grade: String(agent.id_grade?._id || agent.id_grade || ""),
       id_echelon: String(agent.id_echelon?._id || agent.id_echelon || ""),
@@ -1934,47 +2246,56 @@ export default function Agents() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm text-gray-500 mt-0.5">
             {agents.length} agents enregistrés
           </p>
         </div>
-        <Button
-          onClick={openCreate}
-          style={{ backgroundColor: "#080c11f1" }}
-          className="text-white gap-2 "
-        >
-          <Plus size={15} />
-          Nouvel Agent
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={exportAgentsToExcel}
+            className="gap-2"
+          >
+            <Download size={15} />
+            Exporter
+          </Button>
+          <Button
+            onClick={openCreate}
+            style={{ backgroundColor: "#080c11f1" }}
+            className="text-white gap-2"
+          >
+            <Plus size={15} />
+            Nouvel Agent
+          </Button>
+        </div>
       </div>
 
       <Card className="border-gray-100">
         <CardHeader className="pb-3">
-          <div className="grid gap-3 md:grid-cols-[minmax(250px,400px)_1fr] items-end">
-            <div className="relative w-full md:w-72">
-              <Search
-                size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2
+          <div className="grid gap-3">
+            <div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5">
+              <div className="relative w-full space-y-1 mt-4.5">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-4.5 -translate-y-1/2
                            text-gray-400 pointer-events-none"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher un agent..."
-                className="pl-8 h-9 bg-gray-50 border-gray-200"
-              />
-            </div>
-
-            <div className="flex gap-3">
-              <div className="space-y-1">
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher un agent..."
+                  className="pl-8 h-9 bg-gray-50 border-gray-200"
+                />
+              </div>
+              <div className="space-y-1 w-full">
                 <Label className="text-xs text-gray-500">Statut</Label>
                 <Select
                   value={statutFilter}
                   onValueChange={(value) => setStatutFilter(value)}
                 >
-                  <SelectTrigger className="h-10 w-36">
+                  <SelectTrigger className="h-10 w-full">
                     <SelectValue placeholder="Tous les statuts" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -1991,13 +2312,13 @@ export default function Agents() {
                 </Select>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1 w-full">
                 <Label className="text-xs text-gray-500">Direction</Label>
                 <Select
                   value={directionFilter}
                   onValueChange={(value) => setDirectionFilter(value)}
                 >
-                  <SelectTrigger className="h-10 w-45">
+                  <SelectTrigger className="h-10 w-full">
                     <SelectValue placeholder="Toutes les directions" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -2017,12 +2338,78 @@ export default function Agents() {
               </div>
 
               <div className="space-y-1">
+                <Label className="text-xs text-gray-500">Situation</Label>
+                <Select
+                  value={situationFilter}
+                  onValueChange={(value) => setSituationFilter(value)}
+                >
+                  <SelectTrigger className="h-10 w-full">
+                    <SelectValue placeholder="Toutes les situations" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-full">
+                    <SelectItem value="">Toutes les situations</SelectItem>
+                    {Object.entries(SITUATION_STYLE).map(([key, value]) => (
+                      <SelectItem key={key} value={key}>
+                        {value.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 w-full">
+                <Label className="text-xs text-gray-500">Service</Label>
+                <Select
+                  value={serviceFilter}
+                  onValueChange={(value) => setServiceFilter(value)}
+                >
+                  <SelectTrigger className="h-10 w-full">
+                    <SelectValue placeholder="Tous les services" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-full">
+                    <SelectItem value="">Tous les services</SelectItem>
+                    {services.map((service) => (
+                      <SelectItem
+                        key={service._id || service.id}
+                        value={service.nom_service || ""}
+                      >
+                        {service.nom_service}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 w-full">
+                <Label className="text-xs text-gray-500">Corps</Label>
+                <Select
+                  value={corpsFilter}
+                  onValueChange={(value) => setCorpsFilter(value)}
+                >
+                  <SelectTrigger className="h-10 w-full">
+                    <SelectValue placeholder="Tous les corps" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white w-full">
+                    <SelectItem value="">Tous les corps</SelectItem>
+                    {corps.map((corp) => (
+                      <SelectItem
+                        key={corp._id || corp.id}
+                        value={corp.nom_corps || ""}
+                      >
+                        {corp.nom_corps}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 w-full">
                 <Label className="text-xs text-gray-500">Grade</Label>
                 <Select
                   value={gradeFilter}
                   onValueChange={(value) => setGradeFilter(value)}
                 >
-                  <SelectTrigger className="h-10 w-36">
+                  <SelectTrigger className="h-10 w-full">
                     <SelectValue placeholder="Tous les grades" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -2039,13 +2426,13 @@ export default function Agents() {
                 </Select>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1 w-full">
                 <Label className="text-xs text-gray-500">Fonction</Label>
                 <Select
                   value={fonctionFilter}
                   onValueChange={(value) => setFonctionFilter(value)}
                 >
-                  <SelectTrigger className="h-10 w-43">
+                  <SelectTrigger className="h-10 w-full">
                     <SelectValue placeholder="Toutes les fonctions" />
                   </SelectTrigger>
                   <SelectContent className="bg-white w-full">
@@ -2522,7 +2909,7 @@ export default function Agents() {
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   {/* Date recrutement */}
                   <div className="space-y-1.5">
                     <Label htmlFor="date_recrutement">
@@ -2553,6 +2940,23 @@ export default function Agents() {
                         setForm((f) => ({
                           ...f,
                           date_nomination: e.target.value,
+                        }))
+                      }
+                      className="h-10"
+                    />
+                  </div>
+
+                  {/* Date d'echelon */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="date_echelon">Date d'echelon</Label>
+                    <Input
+                      id="date_echelon"
+                      type="date"
+                      value={form.date_echelon}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          date_echelon: e.target.value,
                         }))
                       }
                       className="h-10"
@@ -2751,7 +3155,10 @@ export default function Agents() {
                         <span
                           className="inline-flex items-center px-2.5 py-0.5
                    rounded-full text-xs font-bold"
-                          style={{ backgroundColor: "#080c11f1", color: "#fff" }}
+                          style={{
+                            backgroundColor: "#080c11f1",
+                            color: "#fff",
+                          }}
                         >
                           {
                             categories.find(

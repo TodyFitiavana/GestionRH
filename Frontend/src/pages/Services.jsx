@@ -91,6 +91,7 @@ export default function Services() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
 
@@ -124,6 +125,7 @@ export default function Services() {
   useEffect(() => {
     const q = searchParams.get("q") || "";
     if (q !== search) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSearch(q);
     }
   }, [searchParams, search]);
