@@ -1,4 +1,4 @@
-export const DEFAULT_LOGO = "/Logo-MEH.png";
+export const DEFAULT_LOGO = "./Logo-MEH.png";
 export const LOGO_STORAGE_KEY = "app_logo";
 
 export const getCurrentLogo = () => {
